@@ -17,5 +17,5 @@ reglas de detección escritas]`
 ## Stack
 
 **SIEM / Detección** — Wazuh · Splunk (SPL) · Microsoft Sentinel (KQL)
-**Telemetría** — Sysmon · Windows Event Logs · pfSense
+**Telemetría** — Sysmon · Windows Event Logs · Firewall pfSense
 **Análisis** — MITRE ATT&CK · threat hunting · análisis de tráfico
