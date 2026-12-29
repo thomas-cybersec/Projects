@@ -5,7 +5,7 @@ en entorno controlado y análisis del resultado desde la perspectiva defensiva:
 
 Documentacion de  infraestructura, ataques ejecutado, la evidencia
 en logs, las reglas de detección aplicadas y el razonamiento del análisis, 
-reportes de incidentes de Threat Hunting, wireshark y mas!!!
+reportes de incidentes de Threat Hunting, wireshark y mas.
 
 ## Proyectos
 
