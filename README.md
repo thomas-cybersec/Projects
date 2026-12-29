@@ -1,24 +1,21 @@
-# Thomas — Ciberseguridad 
+# Thomas C — Blue Team · 
 
-Estudiante autodidacta de ciberseguridad defensivas y análisis de SOC.
-Construyo laboratorios, ejecuto escenarios de ataque controlados y 
-documento el proceso de detección de principio a fin,de manera que cada 
-proyecto funcione tanto como registro de mi aprendizaje como material 
-de referencia para quienes se inician en el área.
+Laboratorios de detección montados desde cero, escenarios de ataque ejecutados
+en entorno controlado y análisis del resultado desde la perspectiva defensiva:
 
-El enfoque es práctico y teórico: cada proyecto practico parte de una
-infraestructura montada, la cual esta registrada, y un análisis de lo que el
-equipo defensivo observa, detecta o pasa por alto. Todo el material es
-reproducible y está documentado en detalle.
+Documentacion de  infraestructura, ataques ejecutado, la evidencia
+en logs, las reglas de detección aplicadas y el razonamiento del análisis, 
+reportes de incidentes de Threat Hunting, wireshark y mas!!!
 
 ## Proyectos
 
-- **[Home SOC Lab](enlace)** — Entorno de detección basado en Wazuh y
-  pfSense sobre endpoints Windows. Escenarios de ataque analizados desde la
-  perspectiva defensiva: qué detecta el SIEM, qué evade la telemetría y cómo
-  se cierra la brecha de visibilidad.
-- *(en desarrollo)* — próximos escenarios y proyectos.
+### [Home SOC Lab](./home-soc-lab)
+Entorno de detección sobre Wazuh y pfSense con endpoints Windows.
+`[completar: N escenarios de ataque analizados, técnicas ATT&CK cubiertas,
+reglas de detección escritas]`
 
-## Herramientas y áreas de trabajo
-Wazuh · Sysmon · pfSense · Splunk (SPL) · Microsoft Sentinel (KQL) ·
-MITRE ATT&CK · análisis de logs · threat hunting
+## Stack
+
+**SIEM / Detección** — Wazuh · Splunk (SPL) · Microsoft Sentinel (KQL)
+**Telemetría** — Sysmon · Windows Event Logs · pfSense
+**Análisis** — MITRE ATT&CK · threat hunting · análisis de tráfico
