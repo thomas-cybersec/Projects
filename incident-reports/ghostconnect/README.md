@@ -1,4 +1,4 @@
-# GhostConnect — Incident Report
+# GhostConnect — Incident Report with Splunk
 
 **Incident ID:** FB-2026-0421-001
 **Severity:** High
