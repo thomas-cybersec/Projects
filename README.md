@@ -11,8 +11,6 @@ reportes de incidentes de Threat Hunting, wireshark y mas.
 
 ### [Home SOC Lab](./home-soc-lab)
 Entorno de detección sobre Wazuh y pfSense con endpoints Windows.
-`[completar: N escenarios de ataque analizados, técnicas ATT&CK cubiertas,
-reglas de detección escritas]`
 
 ## Stack
 
