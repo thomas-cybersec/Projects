@@ -1,22 +1,22 @@
-# Wazuh Windows Telemetry Tuning — cierre de gaps de visibilidad
+# Wazuh Windows Telemetry Tuning — Closing Visibility Gaps
 
-> Tres gaps de visibilidad en Wazuh, por qué existían y el código que los cerró.
+> Three visibility gaps in Wazuh, why they existed, and the code that closed them.
 
-Los tres puntos ciegos identificados en el [escenario de post-explotación vía WinRM](https://github.com/thomas-cybersec/Projects/tree/main/home-soc-lab/scenarios/winrm-post-exploitation) no resultaron ser errores de configuración, sino decisiones conservadoras de la instalación por defecto de Wazuh y SwiftOnSecurity, que priorizan estabilidad inicial sobre profundidad de telemetría. Este documento resume qué se cambió en cada caso, el código escrito para cerrarlos y las limitaciones técnicas —no evidentes— que aparecieron en el proceso.
+The three blind spots identified in the [WinRM post-exploitation scenario](https://github.com/thomas-cybersec/Projects/tree/main/home-soc-lab/scenarios/winrm-post-exploitation) turned out not to be misconfigurations, but conservative decisions in the default installs of Wazuh and SwiftOnSecurity, which favour initial stability over telemetry depth. This document covers what was changed in each case, the code written to close the gap, and the technical limitations — not obvious ones — that surfaced along the way.
 
-Los cambios se aplican sobre el stack de Wazuh y los endpoints Windows definidos en la [arquitectura del laboratorio](https://github.com/thomas-cybersec/Projects/tree/main/home-soc-lab).
-
----
-
-## El problema de fondo
-
-Durante el escenario, un ataque fue **bloqueado por Microsoft Defender**, pero el SOC no recibió ninguna alerta: el agente Wazuh no estaba suscrito al canal donde Defender registra ese bloqueo. La prevención funcionó; la detección falló. Prevención sin detección es un muro ciego —un atacante puede iterar hasta evadir la firma sin que el equipo defensivo se entere. El mismo patrón (telemetría existente pero no recolectada, o recolectada pero sin regla que la eleve a alerta) se repetía en la actividad PowerShell en memoria y en las conexiones de red salientes.
+The changes apply to the Wazuh stack and the Windows endpoints defined in the [lab architecture](https://github.com/thomas-cybersec/Projects/tree/main/home-soc-lab).
 
 ---
 
-## Gap 1 — Canal de Microsoft Defender
+## The underlying problem
 
-Defender bloqueó el ataque y lo registró localmente (Event ID 1117), pero el agente no estaba suscrito al canal `Windows Defender/Operational`, así que ese evento nunca llegaba al SOC. **No requiere una regla custom**: alcanza con suscribir el canal en el `ossec.conf` del agente. Una vez suscrito, las reglas **nativas** de Wazuh 62124 (nivel 3) y 62123 (nivel 12) disparan solas.
+During the scenario, an attack was **blocked by Microsoft Defender**, but the SOC received no alert at all: the Wazuh agent was not subscribed to the channel where Defender logs that block. Prevention worked; detection failed. Prevention without detection is a blind wall — an attacker can iterate until he evades the signature and the defensive team never finds out. The same pattern (telemetry that exists but is not collected, or is collected but has no rule to raise it to an alert) repeated in the in-memory PowerShell activity and in the outbound network connections.
+
+---
+
+## Gap 1 — Microsoft Defender channel
+
+Defender blocked the attack and logged it locally (Event ID 1117), but the agent was not subscribed to the `Windows Defender/Operational` channel, so that event never reached the SOC. **No custom rule is needed**: subscribing the channel in the agent's `ossec.conf` is enough. Once subscribed, Wazuh's **built-in** rules 62124 (level 3) and 62123 (level 12) fire on their own.
 
 ```xml
 <localfile>
@@ -29,9 +29,9 @@ Defender bloqueó el ataque y lo registró localmente (Event ID 1117), pero el a
 
 ## Gap 2 — PowerShell script-block logging
 
-Cmdlets in-process como `Get-LocalUser` no crean un proceso hijo visible a Sysmon, y PowerShell no loguea su propio código por defecto: la enumeración quedaba invisible. El cierre tiene dos partes.
+In-process cmdlets such as `Get-LocalUser` do not create a child process visible to Sysmon, and PowerShell does not log its own code by default: the enumeration stayed invisible. Closing this gap took two parts.
 
-Primero, habilitar el **Event ID 4104** (script-block logging) en el registro de Windows:
+First, enable **Event ID 4104** (script-block logging) in the Windows registry:
 
 ```powershell
 $regPath = "HKLM:\SOFTWARE\Wow6432Node\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging"
@@ -39,15 +39,15 @@ New-Item -Path $regPath -Force | Out-Null
 New-ItemProperty -Path $regPath -Name "EnableScriptBlockLogging" -Value 1 -PropertyType DWORD -Force
 ```
 
-Segundo —y acá está el trabajo real de SOC engineering— **las dos únicas reglas custom del proyecto**, en `local_rules.xml` (ambas dentro de un mismo bloque `<group name="local,windows,powershell,">`).
+Second — and this is where the actual SOC engineering work is — **the only two custom rules in the project**, in `local_rules.xml` (both inside the same `<group name="local,windows,powershell,">` block).
 
-La **100100** detecta por **contenido**: busca cadenas de descarga remota dentro del texto del script.
+Rule **100100** detects by **content**: it looks for remote download strings inside the script text.
 
 ```xml
 <rule id="100100" level="10">
   <if_sid>91802</if_sid>
   <field name="win.eventdata.scriptBlockText" type="pcre2">(?i)DownloadString|IEX|Invoke-Expression</field>
-  <description>PowerShell: descarga remota detectada via DownloadString</description>
+  <description>PowerShell: remote download detected via DownloadString</description>
   <mitre>
     <id>T1059.001</id>
     <id>T1105</id>
@@ -55,13 +55,13 @@ La **100100** detecta por **contenido**: busca cadenas de descarga remota dentro
 </rule>
 ```
 
-La **100102** detecta por **metadato**: cualquier proceso cuyo padre sea `wsmprovhost.exe`, es decir, actividad originada en una sesión WinRM.
+Rule **100102** detects by **metadata**: any process whose parent is `wsmprovhost.exe`, that is, activity originating in a WinRM session.
 
 ```xml
 <rule id="100102" level="10">
   <if_group>sysmon_event1</if_group>
   <field name="win.eventdata.parentImage" type="pcre2">(?i)wsmprovhost\.exe</field>
-  <description>PowerShell ejecutando desde sesión WinRM Remota - posible lateral movement</description>
+  <description>PowerShell running from a remote WinRM session - possible lateral movement</description>
   <mitre>
     <id>T1021.006</id>
     <id>T1059.001</id>
@@ -69,54 +69,54 @@ La **100102** detecta por **metadato**: cualquier proceso cuyo padre sea `wsmpro
 </rule>
 ```
 
-La diferencia entre ambas es el concepto central del proyecto: la 100100 mira el **contenido** del script (frágil —se trunca u ofusca) y la 100102 mira un **metadato** que siempre llega completo (robusto). Se complementan: una garantiza la detección, la otra aporta el detalle de qué se intentó ejecutar.
+The difference between the two is the central idea of the project: 100100 looks at the **content** of the script (fragile — it gets truncated or obfuscated) and 100102 looks at a **metadata field** that always arrives complete (robust). They complement each other: one guarantees the detection, the other supplies the detail of what was attempted.
 
 ---
 
 ## Gap 3 — Sysmon EID 3 (Network Connect)
 
-La config de SwiftOnSecurity tenía NetworkConnect filtrado, así que las descargas salientes no generaban telemetría. **Tampoco lleva regla custom**: el cierre es reconfigurar Sysmon y **reiniciar el equipo** (el servicio corre como *protected process* y no admite `Restart-Service`).
+The SwiftOnSecurity config had NetworkConnect filtered out, so outbound downloads produced no telemetry. **This one needs no custom rule either**: closing it means reconfiguring Sysmon and **rebooting the host** (the service runs as a *protected process* and does not accept `Restart-Service`).
 
 ```powershell
 C:\Windows\Sysmon64.exe -c C:\sysmonconfig.xml
 Restart-Computer -Force
 ```
 
-Hallazgo importante: EID 3 resultó **poco confiable para WinRM**. En sesiones remotas los procesos son tan efímeros que Sysmon no logra asociarles información de proceso y descarta el evento. Por eso la detección real de actividad WinRM **no se apoya en EID 3**, sino en Sysmon EID 1 mediante la regla 100102 del Gap 2. El Gap 3 aportó, sobre todo, la lección de por qué EID 3 no alcanzaba.
+An important finding: EID 3 turned out to be **unreliable for WinRM**. In remote sessions the processes are so short-lived that Sysmon cannot associate process information with them and drops the event. For that reason, real detection of WinRM activity **does not rely on EID 3**, but on Sysmon EID 1 through rule 100102 from Gap 2. What Gap 3 contributed, above all, was the lesson of why EID 3 was not enough.
 
 ---
 
-## Cobertura consolidada
+## Consolidated coverage
 
-Estado de detección antes y después de los tres cambios, con el mecanismo responsable en cada caso:
+Detection status before and after the three changes, with the mechanism responsible in each case:
 
-| Actividad de ataque | Antes | Después | Gap / mecanismo |
+| Attack activity | Before | After | Gap / mechanism |
 |---|---|---|---|
-| Bloqueo de AMSI / Defender | Invisible al SOC | Alerta nivel 12 (reglas nativas 62123 / 62124) | Gap 1 — suscripción del canal |
-| Enumeración y ejecución vía WinRM (`whoami`, `Get-LocalUser`) | Invisible al SOC | Alerta nivel 10 (regla 100102) | Gap 2 — metadato `parentImage` |
-| Descarga remota en memoria (`IEX` / `DownloadString`) | Solo lo veía Defender | Alerta nivel 10 (regla 100100) ¹ | Gap 2 — contenido `scriptBlockText` |
-| Conexiones salientes del endpoint | No capturadas | Sysmon EID 3 visible ² | Gap 3 — reconfiguración de Sysmon |
+| AMSI / Defender block | Invisible to the SOC | Level 12 alert (built-in rules 62123 / 62124) | Gap 1 — channel subscription |
+| Enumeration and execution over WinRM (`whoami`, `Get-LocalUser`) | Invisible to the SOC | Level 10 alert (rule 100102) | Gap 2 — `parentImage` metadata |
+| In-memory remote download (`IEX` / `DownloadString`) | Only Defender saw it | Level 10 alert (rule 100100) ¹ | Gap 2 — `scriptBlockText` content |
+| Outbound connections from the endpoint | Not captured | Sysmon EID 3 visible ² | Gap 3 — Sysmon reconfiguration |
 
-¹ Falla si el script supera los ~64 KB (ver Limitaciones). &nbsp; ² Inconsistente en sesiones WinRM; cobertura confiable vía EID 1.
-
----
-
-## Limitaciones técnicas descubiertas
-
-Lo que distingue este trabajo no es la configuración en sí, sino los límites reales que aparecieron al validarla de punta a punta:
-
-- **Límite de 65.535 bytes del manager Wazuh.** Cualquier evento mayor se trunca de forma silenciosa ([issue #17689](https://github.com/wazuh/wazuh/issues/17689)). Scripts como PowerUp.ps1 (~600 KB) superan ese límite por un orden de magnitud, y una regla que dependa del contenido completo (como la 100100) puede fallar sin previo aviso. Es una limitación arquitectónica, no una flag: la respuesta correcta es diseñar reglas que no dependan del contenido íntegro —exactamente lo que hace la 100102.
-- **Sysmon EID 3 requiere reinicio y es inconsistente con procesos efímeros.** El servicio corre como *protected process* (no se reinicia sin reboot completo), y en sesiones WinRM los procesos son tan cortos que Sysmon a menudo no logra asociarles información y descarta el evento. Conclusión: EID 3 es inadecuado como única fuente para detectar lateral movement vía WinRM; la cobertura confiable combina Sysmon EID 1 (`parentImage=wsmprovhost.exe`) y Windows Event 5156.
+¹ Fails if the script exceeds ~64 KB (see Limitations). &nbsp; ² Inconsistent in WinRM sessions; reliable coverage comes from EID 1.
 
 ---
 
-## Lecciones
+## Technical limitations discovered
 
-1. **Habilitar una fuente no es tener detección.** Cada gap necesitó dos pasos: activar la telemetría *y* verificar/escribir la regla que la eleva a alerta. Documentar lo primero sin lo segundo es un portfolio engañoso.
-2. **La detección por metadatos supera a la de contenido.** Los metadatos del evento (`parentImage`, `processName`, `severity`) llegan siempre completos; el contenido puede truncarse, ofuscarse o directamente faltar.
-3. **Documentar las limitaciones vale más que ocultarlas.** El límite de 64 KB y la inconsistencia de EID 3 son fallas de detección reales que la mayoría de los analistas desconoce. Nombrarlas explícitamente distingue "configuré las cosas" de "entiendo dónde y cómo puede fallar la detección".
-4. **La validación real es el evento real.** `wazuh-logtest` valida sintaxis, no semántica; solo un evento reproducido de punta a punta confirma que una regla funciona.
+What sets this work apart is not the configuration itself, but the real limits that surfaced when validating it end to end:
+
+- **The Wazuh manager's 65,535-byte limit.** Any event larger than that is silently truncated ([issue #17689](https://github.com/wazuh/wazuh/issues/17689)). Scripts such as PowerUp.ps1 (~600 KB) exceed that limit by an order of magnitude, and a rule that depends on the full content (like 100100) can fail with no warning. This is an architectural limitation, not a flag: the right answer is to design rules that do not depend on the complete content — exactly what 100102 does.
+- **Sysmon EID 3 requires a reboot and is inconsistent with short-lived processes.** The service runs as a *protected process* (it cannot be restarted without a full reboot), and in WinRM sessions the processes are so short that Sysmon often fails to associate information with them and drops the event. Conclusion: EID 3 is inadequate as the only source for detecting lateral movement over WinRM; reliable coverage combines Sysmon EID 1 (`parentImage=wsmprovhost.exe`) with Windows Event 5156.
 
 ---
 
-*Parte del [Home SOC Lab](../../). Escenario relacionado: [Post-explotación en Windows vía WinRM](../../scenarios/winrm-post-exploitation/). La versión técnica completa —con comandos exactos, troubleshooting y procedimientos de rollback— se conserva como referencia reproducible.*
+## Lessons
+
+1. **Enabling a source is not the same as having detection.** Each gap needed two steps: turn the telemetry on *and* verify or write the rule that raises it to an alert. Documenting the first without the second makes for a misleading portfolio.
+2. **Metadata-based detection beats content-based detection.** Event metadata (`parentImage`, `processName`, `severity`) always arrives complete; content can be truncated, obfuscated, or missing altogether.
+3. **Documenting limitations is worth more than hiding them.** The 64 KB limit and the inconsistency of EID 3 are real detection failures that most analysts are unaware of. Naming them explicitly is what separates "I configured things" from "I understand where and how detection can fail".
+4. **Real validation means a real event.** `wazuh-logtest` validates syntax, not semantics; only an event reproduced end to end confirms that a rule works.
+
+---
+
+*Part of the [Home SOC Lab](../../). Related scenario: [Windows post-exploitation over WinRM](../../scenarios/winrm-post-exploitation/). The full technical version — with exact commands, troubleshooting and rollback procedures — is kept as a reproducible reference.*
