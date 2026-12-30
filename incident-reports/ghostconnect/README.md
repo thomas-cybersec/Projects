@@ -295,7 +295,6 @@ This intrusion used no software vulnerability. Every stage after the initial acc
 
 `FileServer.exe` came out of `FileServer.7z`, which the user extracted by hand with `7zg.exe`, and the user ran it herself. From that point the C2 channel was open. At 14:52:50 the process wrote a `__PSScriptPolicyTest_*.ps1` file. PowerShell creates that file when it checks the execution policy, and normally `powershell.exe` is the one that writes it. Here `FileServer.exe` wrote it. That means the implant carries a PowerShell engine inside its own process, so it never starts the interpreter and never creates the process events we would look for.
 
-![PSScriptPolicyTest written by FileServer.exe](images/18-psscriptpolicytest.png)
 
 The difference with the attacker himself is clear. The implant avoids leaving traces, but all the recon ran as separate processes, and every one of them is in the logs.
 
@@ -305,7 +304,6 @@ The attacker came prepared. Before the bypass, `FileR.exe` checked that the COM 
 
 At 14:53:14 the attacker got high integrity with an auto-elevated COM object, and the token ended up in `dllhost.exe`. From that process he ran PowerShell to add a Windows Defender exclusion for `.exe` files. The name of the cmdlet, `Add-MpPreference`, is not in the command line. He built it character by character with `[char]`, so a detection rule looking for that string will not find it. Then he downloaded the ScreenConnect installer from `bumptobabeco[.]top`. The download finished. The install did not.
 
-![Cmdlet obfuscated with char concatenation](images/19-obfuscated-cmdlet.png)
 
 ### The attacker used the victim to install persistence
 
@@ -317,7 +315,6 @@ So the attacker did not have, or could not use, enough privileges to set up his 
 
 The attacker used Unix syntax on a Windows host four times. The first one is the reverse shell, which asked for `/bin/sh`. The connection worked but no child process was created, so he never got a shell. The other three are two compress commands and the upload. All of them used the bash line continuation character `\` and PowerShell takes it as one more argument. The three commands failed. The archive was never created and no data left the host.
 
-![Unix syntax in PowerShell commands](images/20-unix-syntax.png)
 
 Together these mistakes look like an operator reusing a template built for another platform, without adapting it to the target.
 
