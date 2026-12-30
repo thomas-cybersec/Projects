@@ -1,47 +1,48 @@
-# Brute Force RDP → Acceso Inicial — Análisis de Detección
+# RDP Brute Force → Initial Access — Detection Analysis
 
-> Fuerza bruta contra RDP desde Kali, detectada por Wazuh: qué reglas disparan solas y qué gap de correlación queda abierto.
+> A brute force attack against RDP from Kali, caught by Wazuh: which rules fire on their own, and which correlation gap stays open.
 
-Ataque de fuerza bruta contra el servicio RDP del Windows Server usando Hydra con una wordlist controlada, ejecutado desde la zona ATK (Kali Linux) contra el endpoint en DMZ y analizado desde el SIEM (Wazuh) en la zona MGMT. Wazuh detectó tanto el patrón de brute force como el logon exitoso posterior y los mapeó a MITRE ATT&CK; el análisis también expone un gap secundario: la correlación automática entre *brute force + logon exitoso del mismo usuario* no existe en las reglas default y requiere una regla custom.
+A brute force attack against the Windows Server RDP service using Hydra with a controlled wordlist, launched from the ATK zone (Kali Linux) against the endpoint in the DMZ, and analyzed from the SIEM (Wazuh) in the MGMT zone. Wazuh caught both the brute force pattern and the successful logon that followed, and mapped them to MITRE ATT&CK on its own. The analysis also turns up a second gap: there is no default rule that links *brute force + a successful logon by the same user*, so that one needs a custom rule.
 
-Este ataque recorre las zonas del laboratorio de ATK a DMZ; la [arquitectura y las reglas de firewall que lo permiten](https://github.com/thomas-cybersec/Projects/tree/main/home-soc-lab) están documentadas en la base.
+The attack crosses the lab from ATK to DMZ; the [architecture and the firewall rules that allow it](https://github.com/thomas-cybersec/Projects/tree/main/home-soc-lab) are documented in the base repo.
 
 ---
 
+## Executive summary
 
-## Brute Force RDP desde Kali
+**Result:** the attack found a valid credential, and Wazuh caught both the brute force pattern and the successful logon that followed, mapping everything to MITRE ATT&CK automatically. One gap came up along the way: Wazuh's default rules do not connect a brute force with a later successful logon by the same user. Linking those two needs a custom rule.
 
-### Resumen ejecutivo
+## MITRE ATT&CK mapping
 
-Ataque de fuerza bruta contra el servicio RDP del Windows Server usando Hydra con una wordlist controlada. **Resultado:** el ataque tuvo éxito en encontrar una credencial válida, y Wazuh detectó tanto el patrón de brute force como el logon exitoso posterior, 
-mapeando todo a MITRE ATT&CK automáticamente. Se identifica además un gap secundario: la correlación automática entre brute force + logon exitoso del mismo usuario no existe en las reglas default y requiere una regla custom.
-
-### Mapeo MITRE ATT&CK
-
-| Técnica | Nombre | Táctica |
+| Technique | Name | Tactic |
 |---|---|---|
 | T1110.001 | Brute Force: Password Guessing | Credential Access |
 | T1021.001 | Remote Services: Remote Desktop Protocol | Lateral Movement |
 | T1078 | Valid Accounts | Defense Evasion / Persistence / Privilege Escalation / Initial Access |
 
-### Preparación del entorno
+## Lab setup
 
-**1. Habilitación de RDP en Windows Server:**
+**1. Turning RDP on in Windows Server**
+
 - System Properties → Remote → "Allow remote connections to this computer".
-- NLA deshabilitado deliberadamente para permitir que Hydra autentique (en producción NLA debe estar habilitado).
+- NLA was turned off on purpose so Hydra could authenticate (in production NLA must stay on).
 
-**2. Creación de usuario señuelo:**
-Creamos un usuario local llamado soporte con contraseña débil (Password123) mediante PowerShell, y lo agregamos al grupo Remote Desktop Users.
+**2. Creating a decoy user**
 
-**3. Verificación de auditoría de logons:**
-### Validación del usuario en grupo RDP
+A local user called `soporte` was created with a weak password (`Password123`) through PowerShell, and added to the Remote Desktop Users group.
+
+**3. Checking that logons are audited**
+
 ![Captura 01](img/01-rdp-config-windows.png)
 
-Confirmado: "Logon" con "Success and Failure" habilitado. Sin esto, los Event ID 4625 no se generarían y el ataque sería invisible.
+*The user confirmed in the RDP group.*
 
+Confirmed: "Logon" is set to "Success and Failure". Without this, Windows would not write Event ID 4625 at all and the attack would be invisible.
 
-### Ejecución del ataque
-**Wordlist usada**:
+## Running the attack
+
+**Wordlist used:**
+
 ```
 123456
 password
@@ -49,236 +50,192 @@ admin
 qwerty
 welcome
 letmein
-Password123    ← credencial real del usuario
+Password123    ← the user's real password
 admin123
 P@ssw0rd
 ```
 
-**Comando Hydra para el ataque:**
+**Hydra command:**
+
 ```bash
 hydra -t 2 -V -f -l soporte -P /home/kali/wordlist-lab.txt rdp://192.168.20.10
 ```
 
-### Salida exitosa de Hydra
+### Hydra output
 
 ![Captura 02](img/02-hydra-bruteforce-exitosa.png)
 
-**Resultado:**
+**Result:**
+
 ```
 [3389][rdp] host: 192.168.20.10   login: soporte   password: Password123
 [STATUS] attack finished for 192.168.20.10 (valid pair found)
 1 of 1 target successfully completed, 1 valid password found
 ```
 
-Hydra encontró la credencial en el intento 8 de 11.
+Hydra found the password on attempt 8 out of 11.
 
+## Analysis in Wazuh
 
+### Phase 1 — catching the brute force
 
-### Análisis en Wazuh
+A run of individual alerts, plus one grouped alert from correlation.
 
-#### Fase 1: detección del brute force
+**Individual alerts — Rule 60122 (level 5):**
 
-Cascada de alertas individuales y una alerta agregada por correlación.
+- Description: *"Logon failure - Unknown user or bad password"*
+- Each one matches a Windows Event ID 4625.
+- They map to T1078 and T1531.
 
-**Alertas individuales — Rule 60122 (nivel 5):**
-- Descripción: *"Logon failure - Unknown user or bad password"*
-- Cada una corresponde a un Event ID 4625 de Windows.
-- Mapean a T1078 y T1531.
-
-### cascada de logons fallidos
 ![Captura 03](img/03-wazuh-cascada-failed-logons.png)
 
+*The run of failed logons.*
 
-**Alerta agregada — Rule 60204 (nivel 10):**
-- Descripción: *"Multiple Windows logon failures"*
-- Mapeo MITRE: **T1110 — Brute Force**.
-- Táctica: Credential Access.
+**Grouped alert — Rule 60204 (level 10):**
 
-Esta es la detección clave: Wazuh **correlaciona** múltiples fallos del mismo usuario en una ventana temporal corta y genera una alerta de alto nivel. Es la diferencia entre tener logs y tener un SIEM.
+- Description: *"Multiple Windows logon failures"*
+- MITRE mapping: **T1110 — Brute Force**.
+- Tactic: Credential Access.
 
-### Alerta de correlación nivel 10 
+This is the key detection: Wazuh **correlates** several failures from the same user inside a short time window and raises a high-level alert. That is the difference between having logs and having a SIEM.
+
 ![Captura 04](img/04-wazuh-alerta-correlacion-bruteforce.png)
 
-#### Fase 2: detección del logon exitoso
+*The level 10 correlation alert.*
 
-**Rule 92657 (nivel 6):**
-- Descripción: *"Successful Remote Logon Detected - User:\soporte - NTLM authentication, possible pass-the-hash attack - Possible RDP connection. Verify that kali is allowed to perform RDP connections"*
-- Mapeo MITRE: T1550.002, T1078.002, T1021.001.
+### Phase 2 — catching the successful logon
 
-Observaciones del analista:
+**Rule 92657 (level 6):**
 
-1. Wazuh menciona "**possible pass-the-hash attack**" como una de varias hipótesis. **Esta hipótesis se descarta** en este caso: el evento previo de brute force exitoso (rule 60204) indica que el atacante usó credenciales obtenidas por fuerza bruta,
-no un hash robado. En un incidente real, esta es la línea de razonamiento que el analista sigue para clasificar correctamente la técnica usada (SE OBSERVA EN LA ULTIMA IMAGEN). 
-2. La alerta menciona literalmente el nombre de la máquina origen ("kali"), lo que muestra el nivel de enriquecimiento de los eventos Sysmon + Windows logs.
+- Description: *"Successful Remote Logon Detected - User:\soporte - NTLM authentication, possible pass-the-hash attack - Possible RDP connection. Verify that kali is allowed to perform RDP connections"*
+- MITRE mapping: T1550.002, T1078.002, T1021.001.
 
+Analyst notes:
 
-### detección del logon exitoso
+1. Wazuh offers "**possible pass-the-hash attack**" as one of several options. **That one is ruled out here:** the brute force alert just before it (rule 60204) shows the attacker used a password he guessed, not a stolen hash. In a real incident, this is the reasoning an analyst follows to label the technique correctly. The last screenshot in this section shows it.
+2. The alert names the source machine directly ("kali"), which shows how much context the Sysmon and Windows logs add to an event.
 
 ![Captura 05](img/05-wazuh-logon-exitoso-detectado.png)
 
-#### Fase 3: análisis del evento crudo
+*The successful logon, detected.*
 
-Expansión del evento en Wazuh para verificar los campos relevantes:
+### Phase 3 — looking at the raw event
 
-| Campo | Valor | Significado |
+Expanding the event in Wazuh to check the fields that matter:
+
+| Field | Value | Meaning |
 |---|---|---|
-| `data.win.eventdata.ipAddress` | 192.168.10.10 | IP origen del logon (Kali) |
-| `data.win.eventdata.workstationName` | kali | Hostname origen |
-| `data.win.eventdata.targetUserName` | soporte | Usuario comprometido |
+| `data.win.eventdata.ipAddress` | 192.168.10.10 | Source IP of the logon (Kali) |
+| `data.win.eventdata.workstationName` | kali | Source hostname |
+| `data.win.eventdata.targetUserName` | soporte | Compromised user |
 | `data.win.eventdata.logonType` | 10 | RemoteInteractive (RDP) |
-| `data.win.eventdata.authenticationPackageName` | NTLM | Protocolo de autenticación |
+| `data.win.eventdata.authenticationPackageName` | NTLM | Authentication protocol |
 
-`logonType: 10` confirma que el acceso fue por RDP. NTLM como package name es esperable en logons locales sin Active Directory.
-
-### detalle del evento crudo
+`logonType: 10` confirms the access came over RDP. NTLM as the package name is normal for local logons with no Active Directory.
 
 ![Captura 06](img/06-wazuh-evento-detalle.png)
 
-#### Vista panorámica MITRE
+*The raw event in detail.*
+
+### MITRE overview
 
 ![Captura 07](img/07-wazuh-mitre-dashboard.png)
-### Reconstrucción de la kill chain
 
-| Fase | Técnica MITRE | Evidencia | Nivel Wazuh |
+## Kill chain reconstruction
+
+| Phase | MITRE technique | Evidence | Wazuh level |
 |---|---|---|---|
-| 1. Brute force attempt | T1110.001 | Cascada de Rule 60122 (Event ID 4625) | 5 (cada uno) |
-| 2. Brute force detection | T1110 | Rule 60204 (agregada por correlación) | **10** |
-| 3. Initial access exitoso | T1078, T1021.001 | Rule 92657 (Event ID 4624, logonType 10) | 6 |
-| 4. Hipótesis descartada | T1550.002 (PtH) | Mencionada en rule 92657 | N/A |
-
-## 
-
-## FASE FINAL SOC
-
-### Mitigación — cómo contrarrestar este ataque en producción
-
-El laboratorio fue configurado deliberadamente con condiciones favorables al
-atacante (NLA deshabilitado, contraseña débil, sin políticas de lockout) para
-poder observar la cadena de detección completa. En un entorno productivo,
-ninguna de esas condiciones existiría. Esta sección documenta los controles
-defensivos que habrían frenado o detectado este ataque mucho antes.
-
-### 1. Reducción de superficie de ataque
-
-**No exponer RDP directamente.** El control más efectivo es eliminar el vector
-de acceso. En producción, RDP no debería ser alcanzable directamente desde
-ninguna red no confiable. Las opciones estándar son:
-
-- Acceso vía **VPN** corporativa (el atacante necesita primero credenciales
-  válidas de VPN, idealmente con MFA).
-- Acceso vía **jump host / bastion**, con todas las conexiones RDP centralizadas
-  y auditadas en un único punto.
-- **Just-in-Time access** (JIT): el puerto RDP solo se abre temporalmente
-  cuando un administrador lo solicita y se cierra automáticamente.
-
-En este lab, ATK → DMZ:3389 estaba permitido para simular un atacante con
-acceso a la red interna o RDP expuesto incorrectamente.
-
-### 2. Endurecimiento de la autenticación
-
-**Habilitar Network Level Authentication (NLA).** Obliga al cliente a
-autenticarse *antes* de que se establezca la sesión RDP completa. Esto encarece
-significativamente el brute force porque cada intento requiere completar el
-handshake de autenticación. En el lab fue deshabilitado a propósito.
-
-**Multi-Factor Authentication (MFA).** Soluciones como Duo, Azure MFA o un RADIUS
-con segundo factor convierten un brute force de contraseña en algo
-prácticamente irrelevante: aunque el atacante adivine la contraseña, no puede
-completar el logon sin el segundo factor.
-
-**Política de contraseñas robusta.** Mínimo 14 caracteres, complejidad real
-(no `Password123`), rotación razonable, y validación contra listas de
-contraseñas filtradas conocidas (ej. integración con HaveIBeenPwned).
-
-### 3. Account lockout y throttling
-
-**Account Lockout Policy.** Configurable vía GPO en Windows
-(`Computer Configuration → Policies → Windows Settings → Security Settings →
-Account Policies → Account Lockout Policy`). Valores razonables:
-
-- *Account lockout threshold:* 5 intentos fallidos.
-- *Account lockout duration:* 15 minutos (o manual).
-- *Reset account lockout counter after:* 15 minutos.
-
-En este escenario, sin lockout, Hydra pudo probar 11 contraseñas seguidas sin
-ningún tipo de freno. Con una política básica, el ataque se habría bloqueado
-en el intento 6 y la cuenta habría quedado inutilizable para el atacante.
-
-**Importante:** lockouts agresivos pueden ser un vector de denegación de
-servicio (un atacante bloquea cuentas legítimas a propósito). El balance
-correcto es lockout temporal corto + alertas tempranas al SOC.
-
-### 4. Reducción del riesgo de cuentas comprometidas
-
-**Principio de menor privilegio.** El usuario comprometido (`soporte`) era una
-cuenta local. En producción, las cuentas con acceso RDP deberían:
-
-- No tener privilegios de administrador local salvo justificación explícita.
-- Estar gestionadas centralmente (Active Directory) para visibilidad completa.
-- Pertenecer a grupos auditados — no acceso RDP genérico.
-
-**Cuentas dedicadas para administración remota.** Separar cuentas de uso
-diario de cuentas administrativas, idealmente con tiered access (modelo de
-Microsoft Tier 0/1/2). Una cuenta admin nunca debería usarse para tareas
-cotidianas.
-
-### 5. Detección y respuesta proactiva
-
-**Alertas tempranas en el SOC.** El brute force fue detectado *después* de
-múltiples intentos fallidos. En producción, las reglas deberían disparar más
-agresivamente:
-
-- Alerta a nivel medio con 3-5 fallos del mismo usuario en menos de 1 minuto.
-- Alerta crítica con 10+ fallos o fallos desde múltiples IPs origen.
-- Correlación: brute force seguido de logon exitoso = credencial comprometida
-  confirmada (regla custom mencionada en el gap identificado).
-
-**Playbook de respuesta.** Un SOC maduro tiene un procedimiento documentado:
-identificar IP origen → bloquearla en el firewall → resetear la contraseña
-del usuario target → revisar accesos posteriores del usuario en busca de
-movimiento lateral.
-
-**Inteligencia de amenazas.** IPs origen de brute force conocidas (ej. desde
-feeds de threat intel) bloqueadas preventivamente. Wazuh soporta integración
-con feeds vía CDB lists.
-
-### 6. Reducción de la superficie de la cuenta comprometida
-
-Aunque el atacante haya conseguido la contraseña, ciertos controles limitan lo
-que puede hacer una vez adentro:
-
-- **Logon time restrictions.** Si la cuenta `soporte` solo debería loguearse
-  entre 9-18 horas, un logon a las 3 AM dispara alerta.
-- **Restricción por IP/máquina origen.** GPO o políticas que limiten desde
-  dónde puede iniciar sesión cada cuenta.
-- **Conditional Access** (en entornos cloud-integrated): bloquear logins
-  desde geografías inesperadas o dispositivos no conocidos.
-
-### Tabla resumen: controles aplicables
-
-| Capa | Control | Efecto sobre este ataque |
-|---|---|---|
-| Red | RDP solo vía VPN/jump host | El atacante no puede ni intentar el ataque |
-| Red | Firewall + GeoIP blocking | Filtra orígenes no esperados |
-| Autenticación | MFA | El brute force se vuelve irrelevante |
-| Autenticación | NLA habilitado | Encarece cada intento |
-| Política | Account lockout | Detiene el ataque tras N fallos |
-| Política | Contraseñas robustas | `Password123` no existiría |
-| Identidad | Menor privilegio | Limita el impacto del compromiso |
-| Detección | Alertas tempranas (SIEM) | El SOC interviene antes |
-| Respuesta | Playbook documentado | Acción consistente y rápida |
-| Identidad | Logon restrictions | Detecta uso anómalo de la cuenta |
-
-### Lección de defensa en profundidad
-
-Ningún control individual es suficiente. Un atacante real puede evadir
-cualquiera de ellos: roba MFA con phishing, encuentra cuentas sin lockout,
-descubre el jump host. **La defensa efectiva combina varios controles** en
-capas, de modo que el atacante deba evadir todos para tener éxito. Este es
-el principio de *defense in depth* aplicado: cada capa de la tabla anterior
-es independiente, y juntas elevan el costo del ataque exponencialmente.
-
+| 1. Brute force attempt | T1110.001 | Run of Rule 60122 (Event ID 4625) | 5 (each) |
+| 2. Brute force detection | T1110 | Rule 60204 (grouped by correlation) | **10** |
+| 3. Successful initial access | T1078, T1021.001 | Rule 92657 (Event ID 4624, logonType 10) | 6 |
+| 4. Option ruled out | T1550.002 (PtH) | Mentioned in rule 92657 | N/A |
 
 ---
-**Autor:** Thomas  
-**Entorno:** Home SOC Lab v1 — pfSense / Wazuh / Windows Server / Kali
+
+## Mitigation — how to stop this attack in production
+
+The lab was set up on purpose with conditions that favour the attacker (NLA off, a weak password, no lockout policy) so the whole detection chain could be watched. In a real environment none of those conditions would exist. This section covers the controls that would have stopped or caught this attack much earlier.
+
+### 1. Reduce the attack surface
+
+**Do not expose RDP directly.** The most effective control is removing the way in. In production, RDP should not be reachable from any untrusted network. The standard options are:
+
+- Access through a corporate **VPN** (the attacker needs valid VPN credentials first, ideally with MFA).
+- Access through a **jump host or bastion**, with every RDP connection going through one audited point.
+- **Just-in-Time access** (JIT): the RDP port only opens while an administrator asks for it, and closes again on its own.
+
+In this lab, ATK → DMZ:3389 was allowed on purpose, to stand in for an attacker already inside the network or an RDP service exposed by mistake.
+
+### 2. Harden authentication
+
+**Turn on Network Level Authentication (NLA).** It makes the client authenticate *before* the full RDP session is set up. That makes brute force much more expensive, because every attempt has to complete the authentication handshake. In the lab it was turned off on purpose.
+
+**Multi-Factor Authentication (MFA).** Tools like Duo, Azure MFA or a RADIUS server with a second factor make password brute force almost pointless: even if the attacker guesses the password, he cannot finish the logon without the second factor.
+
+**A strong password policy.** At least 14 characters, real complexity (not `Password123`), sensible rotation, and checking passwords against known breach lists (for example through a HaveIBeenPwned integration).
+
+### 3. Account lockout and throttling
+
+**Account Lockout Policy.** Set through GPO on Windows (`Computer Configuration → Policies → Windows Settings → Security Settings → Account Policies → Account Lockout Policy`). Reasonable values:
+
+- *Account lockout threshold:* 5 failed attempts.
+- *Account lockout duration:* 15 minutes (or manual).
+- *Reset account lockout counter after:* 15 minutes.
+
+In this scenario there was no lockout, so Hydra tried 11 passwords in a row with nothing slowing it down. With a basic policy the attack would have been blocked on attempt 6, and the account would have been useless to the attacker.
+
+**Worth noting:** aggressive lockouts can become a denial of service (an attacker locks real accounts on purpose). The right balance is a short temporary lockout plus early alerts to the SOC.
+
+### 4. Lower the risk from compromised accounts
+
+**Least privilege.** The compromised user (`soporte`) was a local account. In production, accounts with RDP access should:
+
+- Not have local administrator rights unless there is a clear reason.
+- Be managed centrally (Active Directory) so there is full visibility.
+- Belong to audited groups, not a generic RDP access group.
+
+**Separate accounts for remote administration.** Keep day-to-day accounts apart from admin accounts, ideally with tiered access (Microsoft's Tier 0/1/2 model). An admin account should never be used for everyday work.
+
+### 5. Detection and proactive response
+
+**Earlier alerts in the SOC.** The brute force was caught *after* several failed attempts. In production, the rules should fire sooner:
+
+- A medium-level alert at 3-5 failures from the same user in under a minute.
+- A critical alert at 10 or more failures, or failures coming from several source IPs.
+- Correlation: a brute force followed by a successful logon means a confirmed compromised credential. This is the custom rule named in the gap above.
+
+**A response playbook.** A mature SOC has a written procedure: find the source IP → block it on the firewall → reset the target user's password → review that user's later access for lateral movement.
+
+**Threat intelligence.** Known brute force source IPs (from threat intel feeds) can be blocked ahead of time. Wazuh supports feed integration through CDB lists.
+
+### 6. Limit what a compromised account can do
+
+Even once the attacker has the password, some controls limit what he can do inside:
+
+- **Logon time restrictions.** If the `soporte` account should only sign in between 9 and 18, a logon at 3 AM raises an alert.
+- **Restriction by source IP or machine.** GPO or policies that limit where each account can sign in from.
+- **Conditional Access** (in cloud-integrated environments): block logins from unexpected countries or unknown devices.
+
+### Summary table: controls that apply
+
+| Layer | Control | Effect on this attack |
+|---|---|---|
+| Network | RDP only through VPN / jump host | The attacker cannot even try |
+| Network | Firewall + GeoIP blocking | Filters out unexpected sources |
+| Authentication | MFA | Password brute force stops mattering |
+| Authentication | NLA on | Makes every attempt more expensive |
+| Policy | Account lockout | Stops the attack after N failures |
+| Policy | Strong passwords | `Password123` would not exist |
+| Identity | Least privilege | Limits the damage from a compromise |
+| Detection | Early SIEM alerts | The SOC steps in sooner |
+| Response | Written playbook | Consistent, fast action |
+| Identity | Logon restrictions | Catches unusual use of the account |
+
+### The lesson on layered defense
+
+No single control is enough. A real attacker can get past any one of them: he phishes the MFA code, finds an account with no lockout, locates the jump host. **Effective defense stacks several controls** in layers, so the attacker has to get past all of them to succeed. That is defense in depth in practice: every layer in the table above works on its own, and together they make the attack far more expensive to pull off.
+
+---
+
+**Author:** Thomas
+**Environment:** Home SOC Lab v1 — pfSense / Wazuh / Windows Server / Kali
