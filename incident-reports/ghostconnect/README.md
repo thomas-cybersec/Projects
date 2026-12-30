@@ -57,7 +57,7 @@ On April 21, 2026, a FedBridge user got suspicious after opening a link in her i
 
 At 13:38:44 the user `chriskarma` downloaded `E-INVITE.vbs` from a link sent by email. When she ran it, the script started PowerShell and tried to pull a second file from Google Drive (`gdrive_download_93330ba7.ps1`). That download did not work. The script then opened Chrome against the same cloud service, and `FileServer.7z` was downloaded to `C:\Users\chriskarma\Downloads`.
 
-![E-INVITE.vbs download and execution](images/IMG1.png)
+![E-INVITE.vbs download and execution](imagenes/IMG1.png)
 
 The user extracted the archive by hand with `7zg.exe`. That produced `FileServer.exe` in `C:\Users\chriskarma\Downloads\FileServer`, and she ran it with a double click at 13:40:15. This file is the implant. Four seconds later it opened the command and control channel to `100.52.220[.]99`, and it carries a PowerShell engine inside it.
 
