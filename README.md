@@ -10,7 +10,7 @@ reportes de incidentes de Threat Hunting, wireshark y mas.
 ## Proyectos
 
 ### [Home SOC Lab](./home-soc-lab)
-Entorno de detección sobre Wazuh y pfSense con endpoints Windows.
+Entorno de detección sobre el Siem Wazuh, firewaal pfSense, con endpoints Windows utilizando maquina atacante como Kali Linux.
 
 ## Stack
 
